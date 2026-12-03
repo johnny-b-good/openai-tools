@@ -9,6 +9,14 @@ const MAX_STEPS_NUMBER = 32;
 const ERR_API_CALL_FAILED = "ERR_API_CALL_FAILED";
 const ERR_MAX_STEP_REACHED = "ERR_MAX_STEP_REACHED";
 
+const KEEP_LAST_N_TOOL_CALLING_ROUNDS = 3;
+const MAX_TOOL_CALL_RESULT_LENGTH = 1000;
+const TOOL_COMPACTION_MESSAGE = `[Tool call result truncated, displaying the first ${MAX_TOOL_CALL_RESULT_LENGTH} characters]`;
+
+const TOOL_RESULT_HEAD_LENGTH = 512;
+const TOOL_RESULT_TAIL_LENGTH = 512;
+const TOOL_COMPACTION_MARK = "[COMPACTED]";
+
 export type AgentMessages =
   OpenAI.Chat.Completions.ChatCompletionMessageParam[];
 
@@ -79,6 +87,8 @@ export class Agent {
 
     while (stepNum < MAX_STEPS_NUMBER) {
       stepNum++;
+
+      this.pruneContext(messages);
 
       this.startThinking();
 
@@ -203,5 +213,49 @@ export class Agent {
 
   private stopThinking() {
     this.events.emit("stopThinking");
+  }
+
+  private pruneContext(messages: AgentMessages) {
+    let foundAssistantStepsWithTools = 0;
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+
+      if (msg.role === "assistant" && msg.tool_calls?.length) {
+        foundAssistantStepsWithTools++;
+        continue;
+      }
+
+      // if (
+      //   foundAssistantStepsWithTools >= KEEP_LAST_N_TOOL_CALLING_ROUNDS &&
+      //   msg.role === "tool" &&
+      //   typeof msg.content === "string" &&
+      //   msg.content.length > MAX_TOOL_CALL_RESULT_LENGTH &&
+      //   !msg.content.includes(TOOL_COMPACTION_MESSAGE)
+      // ) {
+      //   msg.content = `${TOOL_COMPACTION_MESSAGE}\n${msg.content.slice(0, MAX_TOOL_CALL_RESULT_LENGTH)}`;
+      // }
+
+      if (
+        foundAssistantStepsWithTools >= KEEP_LAST_N_TOOL_CALLING_ROUNDS &&
+        msg.role === "tool" &&
+        typeof msg.content === "string" &&
+        !msg.content.startsWith(TOOL_COMPACTION_MARK) &&
+        msg.content.length > TOOL_RESULT_HEAD_LENGTH + TOOL_RESULT_TAIL_LENGTH
+      ) {
+        const original = msg.content;
+
+        msg.content =
+          `${TOOL_COMPACTION_MARK}\n` +
+          `Tool result shortened from ${original.length} chars total to first ${TOOL_RESULT_HEAD_LENGTH} and last ${TOOL_RESULT_TAIL_LENGTH} chars.\n` +
+          "[BEGIN TOOL RESULT HEAD]\n" +
+          `${original.slice(0, TOOL_RESULT_HEAD_LENGTH)}\n` +
+          "[END TOOL RESULT HEAD]\n" +
+          `[...MIDDLE CONTENT OMITTED...]\n` +
+          "[BEGIN TOOL RESULT TAIL]\n" +
+          `${original.slice(-TOOL_RESULT_TAIL_LENGTH)}\n` +
+          "[END TOOL RESULT TAIL]\n";
+      }
+    }
   }
 }
